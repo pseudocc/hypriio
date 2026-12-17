@@ -60,7 +60,7 @@ in {
     in lib.mkIf (cfg.settings != {}) ''
       output = "${cfg.settings.output}"
       transforms = ${toList transforms}
-      restart-services = [ ${toList restart-services} ]
+      restart-services = ${toList restart-services}
     '';
 
     home.packages = [ cfg.package ];

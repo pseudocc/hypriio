@@ -3,7 +3,6 @@ mod dbus;
 mod hyprctl;
 
 use futures_lite::stream::StreamExt;
-use tokio::time::{Duration, sleep};
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Orientation {
@@ -19,6 +18,7 @@ impl Orientation {
             "left-up" => Some(Self::LeftUp),
             "right-up" => Some(Self::RightUp),
             "bottom-up" => Some(Self::BottomUp),
+            "undefined" => None,
             _ => {
                 eprintln!("Unknown orientation: {}", s);
                 None
@@ -40,7 +40,7 @@ fn has_service(name: &str) -> bool {
 }
 
 struct Context {
-    now: Orientation,
+    now: Option<Orientation>,
     queued: Option<Orientation>,
 
     output: hyprctl::Monitor,
@@ -64,7 +64,7 @@ impl Context {
             return Ok(());
         }
 
-        if self.now == orientation && !force {
+        if self.now == Some(orientation) && !force {
             return Ok(());
         }
 
@@ -99,7 +99,7 @@ impl Context {
         }
 
         println!("Orientation changed {:?} -> {:?}", self.now, orientation);
-        self.now = orientation;
+        self.now = Some(orientation);
 
         Ok(())
     }
@@ -111,11 +111,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Input devices: {:?}", devices);
 
     let conn = zbus::Connection::system().await?;
-    let proxy = dbus::SensorProxy::new(&conn).await?;
-
-    proxy.claim_accelerometer().await?;
+    let proxy = dbus::wait_for_accelerometer(&conn).await?;
     println!("Accelerometer claimed successfully.");
 
+    let mut changes = proxy.receive_accelerometer_orientation_changed().await;
     let orientation = proxy.accelerometer_orientation().await?;
     println!("Initial orientation: {}", orientation);
 
@@ -127,7 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Context {
             output: monitor,
             queued: None,
-            now: Orientation::new(&orientation).unwrap(),
+            now: Orientation::new(&orientation),
             transforms: config.transforms,
             is_locked: false,
             touch_devices: devices.touch().to_vec(),
@@ -145,7 +144,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     println!("Listening for orientation changes and UNIX socket commands...");
-    let mut changes = proxy.receive_accelerometer_orientation_changed().await;
     let socket = control::socket::Server::bind()?;
 
     loop {
